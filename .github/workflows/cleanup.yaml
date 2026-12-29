@@ -1,4 +1,4 @@
-name: Cleanup untagged
+name: Cleanup GHCR images
 
 on:
   push:
@@ -14,3 +14,8 @@ jobs:
       - uses: dataaxiom/ghcr-cleanup-action@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          packages: streaming-md-docker, streaming-namd-docker
+          exclude-tags: main-common-cpu, main-common-gpu
+          delete-tags: sha-*
+          keep-n-tagged: 4
+          delete-untagged: true
