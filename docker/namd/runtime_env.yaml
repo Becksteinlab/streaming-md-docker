@@ -7,7 +7,7 @@ dependencies:
   - zlib
   - hdf5
   - fftw
-  - tk
+  - tk=8.6  # must match env.yaml (namd3 links against libtcl8.6)
   - hdf5
   - libgomp
   - openmpi

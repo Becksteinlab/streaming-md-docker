@@ -2,6 +2,8 @@
 # Usage: install_gromacs.sh "<cmake opts>" <name> <branch>
 #   e.g. install_gromacs.sh "-DGMX_GPU=CUDA" imdv3 imdv3-benchmarking
 # Builds GROMACS from <branch> and installs it to /opt/gromacs-<name>.
+set -eo pipefail
+
 GMX_OPTS="${1}"
 NAME="${2}"
 BRANCH="${3}"

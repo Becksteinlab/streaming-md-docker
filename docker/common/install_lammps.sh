@@ -2,6 +2,8 @@
 # Usage: install_lammps.sh "<cmake opts>" <name> <branch>
 #   e.g. install_lammps.sh "-DPKG_GPU=on -DGPU_API=cuda" imdv3 imdv3-benchmarking
 # Builds LAMMPS from <branch> and installs it to /opt/lammps-<name>.
+set -eo pipefail
+
 LMP_OPTS="${1}"
 NAME="${2}"
 BRANCH="${3}"

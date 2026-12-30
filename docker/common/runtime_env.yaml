@@ -7,7 +7,6 @@ dependencies:
   - zlib
   - hdf5
   - fftw
-  - tk
   - hdf5
   - libgomp
   - openmpi
