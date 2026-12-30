@@ -11,7 +11,8 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: dataaxiom/ghcr-cleanup-action@v1
+      - name: Clean up published images
+        uses: dataaxiom/ghcr-cleanup-action@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           packages: streaming-md-docker, streaming-namd-docker
@@ -19,3 +20,15 @@ jobs:
           delete-tags: sha-*
           keep-n-tagged: 4
           delete-untagged: true
+
+      # Compiled builds that CI reuses (see build.yaml). Deleting one that is still needed
+      # is harmless: it is compiled again. keep-n-tagged counts per package, across all codes,
+      # and only among builds older than older-than; newer builds are always kept.
+      - name: Clean up compiled builds
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          packages: streaming-md-docker, streaming-namd-docker
+          delete-tags: build-*
+          older-than: 30 days
+          keep-n-tagged: 16

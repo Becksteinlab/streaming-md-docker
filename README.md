@@ -103,6 +103,8 @@ points to, the install script, `env.yaml`, `run_commands`, the build options, an
 Dockerfile above the `runtime image` line. A build is only compiled again if its key changes, for example
 after a new commit on the source branch. New commits are picked up the next time that CI runs
 in this repository. To force recompilation, delete the `build-*` tag from the package.
+[`cleanup.yaml`](.github/workflows/cleanup.yaml) removes old builds: it keeps all builds from the last
+30 days and, in each package, the 16 newest of the older ones.
 
 Because stored builds are combined with a newly created runtime environment, `hdf5`, `fftw` and
 `openmpi` must have the same versions in `env.yaml` and `runtime_env.yaml`. Before images are
