@@ -1,12 +1,12 @@
 #!/bin/bash
-# Usage: install_namd.sh "<namd config opts>" <name> <branch>
+# Usage: install_namd.sh "<namd config opts>" <name> <branch or commit>
 #   e.g. install_namd.sh "--with-cuda" imdv3 fix-imdv3-gpures
-# Builds NAMD from <branch> and installs namd3 to /opt/namd-<name>.
+# Builds NAMD from <branch or commit> and installs namd3 to /opt/namd-<name>.
 set -eo pipefail
 
 NAMD_OPTS="${1}"
 NAME="${2}"
-BRANCH="${3}"
+REF="${3}"
 
 export PATH="${PATH}:${CUDA_HOME}/bin"
 cd /opt/
@@ -20,8 +20,12 @@ export NPROC=$(nproc)
 
 # Setup NAMD
 SRC_DIR=/opt/src/namd-${NAME}
-git clone --branch "${BRANCH}" https://oauth2:$(cat /run/secrets/NAMD_ACCESS_TOKEN)@gitlab.com/tcbgUIUC/namd.git "${SRC_DIR}"
+# Fetch only the requested commit (works for branch names and full commit SHAs)
+git init --quiet "${SRC_DIR}"
 cd "${SRC_DIR}"
+git remote add origin "https://oauth2:$(cat /run/secrets/NAMD_ACCESS_TOKEN)@gitlab.com/tcbgUIUC/namd.git"
+git fetch --depth 1 origin "${REF}"
+git checkout --quiet FETCH_HEAD
 wget https://github.com/charmplusplus/charm/archive/refs/tags/v8.0.0.tar.gz
 tar xf v8.0.0.tar.gz
 cd charm-8.0.0

@@ -7,7 +7,13 @@ ARG CUDA_VER=12.4.1
 ARG DISTRO_ARCH=${TARGETARCH}
 ARG DISTRO_VER=22.04
 ARG DISTRO_NAME=ubuntu
-FROM --platform=linux/${DISTRO_ARCH} nvidia/cuda:${CUDA_VER}-devel-${DISTRO_NAME}${DISTRO_VER} AS conda
+
+# Branches built for each IMD version (CI reads these defaults, too).
+# NAMD: https://gitlab.com/tcbgUIUC/namd
+ARG NAMD_IMDV2_BRANCH="vanilla-benchmarking"
+ARG NAMD_IMDV3_BRANCH="fix-imdv3-gpures"
+
+FROM --platform=linux/${DISTRO_ARCH} nvidia/cuda:${CUDA_VER}-devel-${DISTRO_NAME}${DISTRO_VER} AS build-env
 
 # Set `ARG`s during runtime.
 ARG CUDA_VER
@@ -53,44 +59,37 @@ RUN apt-get update && \
 COPY --chmod=755 run_commands /opt/docker/bin/run_commands
 RUN /opt/docker/bin/run_commands
 
-# Download and cache CUDA related packages.
-RUN . /opt/conda/etc/profile.d/conda.sh && \
-    conda activate && \
-    conda create -n test --yes --quiet --download-only && \
-    conda clean -tiy && \
-    chgrp -R lucky /opt/conda && \
-    chmod -R g=u /opt/conda
-
-# Add a file for users to source to activate the `conda`
-# environment `base`. Also add a file that wraps that for
-# use with the `ENTRYPOINT`.
-COPY --chmod=755 entrypoint_source entrypoint /opt/docker/bin/
-
-FROM conda AS build
-
-ARG NAMD_OPTS=""
-
-# Branches of https://gitlab.com/tcbgUIUC/namd built for each IMD version.
-ARG NAMD_IMDV2_BRANCH="vanilla-benchmarking"
-ARG NAMD_IMDV3_BRANCH="fix-imdv3-gpures"
-
-COPY . .
+# Build environment with compilers and libraries, shared by all builds.
+COPY env.yaml ./
 RUN . /opt/conda/etc/profile.d/conda.sh && conda env create --file env.yaml
-RUN chmod +x install_namd.sh
-# Each build gets its own layer and installs to /opt/namd-<imd version>.
-RUN --mount=type=secret,id=NAMD_ACCESS_TOKEN \
-    . /opt/conda/etc/profile.d/conda.sh && conda activate env && ./install_namd.sh "$NAMD_OPTS" imdv2 "$NAMD_IMDV2_BRANCH"
-RUN --mount=type=secret,id=NAMD_ACCESS_TOKEN \
-    . /opt/conda/etc/profile.d/conda.sh && conda activate env && ./install_namd.sh "$NAMD_OPTS" imdv3 "$NAMD_IMDV3_BRANCH"
 
-# Delete the heavy environment but keep conda binaries
-RUN . /opt/conda/etc/profile.d/conda.sh && conda remove -n env --all -y
-RUN . /opt/conda/etc/profile.d/conda.sh && conda clean -a -y
+# Each build has its own stage and installs to /opt/<code>-<imd version>. The matching
+# scratch stage holds only the installed files; CI builds and stores these separately and
+# substitutes them (--build-context <code>-<imd version>=...) when assembling the image.
+# *_REF is the commit or branch to build; it defaults to the branch.
+FROM build-env AS build-namd-imdv2
+ARG NAMD_OPTS=""
+ARG NAMD_IMDV2_BRANCH
+ARG NAMD_IMDV2_REF=${NAMD_IMDV2_BRANCH}
+COPY --chmod=755 install_namd.sh ./
+RUN --mount=type=secret,id=NAMD_ACCESS_TOKEN \
+    . /opt/conda/etc/profile.d/conda.sh && conda activate env && ./install_namd.sh "$NAMD_OPTS" imdv2 "$NAMD_IMDV2_REF"
 
-ARG CUDA_VER
-ARG DISTRO_ARCH
-ARG DISTRO_VER
-ARG DISTRO_NAME
+FROM scratch AS namd-imdv2
+COPY --from=build-namd-imdv2 /opt/namd-imdv2 /opt/namd-imdv2
+
+FROM build-env AS build-namd-imdv3
+ARG NAMD_OPTS=""
+ARG NAMD_IMDV3_BRANCH
+ARG NAMD_IMDV3_REF=${NAMD_IMDV3_BRANCH}
+COPY --chmod=755 install_namd.sh ./
+RUN --mount=type=secret,id=NAMD_ACCESS_TOKEN \
+    . /opt/conda/etc/profile.d/conda.sh && conda activate env && ./install_namd.sh "$NAMD_OPTS" imdv3 "$NAMD_IMDV3_REF"
+
+FROM scratch AS namd-imdv3
+COPY --from=build-namd-imdv3 /opt/namd-imdv3 /opt/namd-imdv3
+
+# ---- runtime image ---- (CI: changes below this line do not trigger recompilation)
 # CUDA toolkit is massive, so use a smaller image for the runtime
 FROM --platform=linux/${DISTRO_ARCH} ${DISTRO_NAME}:${DISTRO_VER}
 
@@ -106,10 +105,13 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /opt/docker/bin/run_commands /opt/docker/bin/run_commands
+COPY --chmod=755 run_commands /opt/docker/bin/run_commands
 RUN /opt/docker/bin/run_commands
 
-COPY --from=build /opt/docker/bin/entrypoint /opt/docker/bin/entrypoint_source /opt/docker/bin/
+# Add a file for users to source to activate the `conda`
+# environment `base`. Also add a file that wraps that for
+# use with the `ENTRYPOINT`.
+COPY --chmod=755 entrypoint_source entrypoint /opt/docker/bin/
 
 # Create the new lightweight env
 COPY runtime_env.yaml /tmp/runtime_env.yaml
@@ -119,8 +121,8 @@ RUN . /opt/conda/etc/profile.d/conda.sh && \
     rm /tmp/runtime_env.yaml
 
 # Re-declare the build args so they can be recorded as image labels / used below.
-ARG NAMD_IMDV2_BRANCH="vanilla-benchmarking"
-ARG NAMD_IMDV3_BRANCH="fix-imdv3-gpures"
+ARG NAMD_IMDV2_BRANCH
+ARG NAMD_IMDV3_BRANCH
 # Which version the plain `namd3` command points to.
 ARG DEFAULT_IMD_VERSION="imdv3"
 # OCI image labels; CI overrides version, created and revision via docker/metadata-action.
@@ -137,8 +139,8 @@ LABEL org.opencontainers.image.title="streaming-namd-docker" \
       io.github.becksteinlab.streaming-md.namd-imdv2.branch="${NAMD_IMDV2_BRANCH}" \
       io.github.becksteinlab.streaming-md.namd-imdv3.branch="${NAMD_IMDV3_BRANCH}"
 
-COPY --from=build /opt/namd-imdv2 /opt/namd-imdv2
-COPY --from=build /opt/namd-imdv3 /opt/namd-imdv3
+COPY --from=namd-imdv2 /opt/namd-imdv2 /opt/namd-imdv2
+COPY --from=namd-imdv3 /opt/namd-imdv3 /opt/namd-imdv3
 RUN ln -s /opt/namd-imdv2/namd3 /bin/namd3-imdv2 && \
     ln -s /opt/namd-imdv3/namd3 /bin/namd3-imdv3 && \
     ln -s /opt/namd-${DEFAULT_IMD_VERSION}/namd3 /bin/namd3

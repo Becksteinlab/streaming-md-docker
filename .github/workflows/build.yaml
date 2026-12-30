@@ -1,0 +1,159 @@
+name: Build images
+
+# Shared by ci.yaml (pull requests) and deploy_docker.yaml (main).
+#
+# 1. resolve:  find out which builds already exist in GHCR (see resolve_builds.py)
+# 2. compile:  compile the missing ones, each on its own runner, and store them in GHCR
+# 3. assemble: put the compiled builds into the final images, test and (on main) push them
+on:
+  workflow_call:
+    inputs:
+      push:
+        description: Push the final images
+        type: boolean
+        default: false
+    secrets:
+      NAMD_ACCESS_TOKEN:
+        required: false
+
+env:
+  REGISTRY: ghcr.io
+  # Pull requests from forks and from Dependabot get a read-only token and no secrets.
+  CAN_PUSH: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      compile: ${{ steps.resolve.outputs.compile }}
+      assemble: ${{ steps.resolve.outputs.assemble }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Find existing builds
+        id: resolve
+        env:
+          NAMD_ACCESS_TOKEN: ${{ secrets.NAMD_ACCESS_TOKEN }}
+        run: python3 .github/scripts/resolve_builds.py
+
+  compile:
+    needs: resolve
+    if: needs.resolve.outputs.compile != '[]'
+    name: compile ${{ matrix.build.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      # let the others finish, so that a rerun can reuse them
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.resolve.outputs.compile) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compile
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.build.context }}
+          file: ${{ matrix.build.file }}
+          target: ${{ matrix.build.target }}
+          push: ${{ env.CAN_PUSH == 'true' }}
+          provenance: false
+          tags: ${{ matrix.build.tag }}
+          build-args: ${{ matrix.build.build_args }}
+          secrets: ${{ matrix.build.code == 'namd' && format('NAMD_ACCESS_TOKEN={0}', secrets.NAMD_ACCESS_TOKEN) || '' }}
+
+  assemble:
+    needs: [resolve, compile]
+    # compile is skipped when there is nothing to compile
+    if: >-
+      !cancelled() && needs.resolve.result == 'success' &&
+      (needs.compile.result == 'success' || needs.compile.result == 'skipped') &&
+      needs.resolve.outputs.assemble != '[]'
+    name: assemble ${{ matrix.image.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.resolve.outputs.assemble) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels) for the common image
+        id: meta-common
+        if: matrix.image.image == 'common'
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ matrix.image.package }}
+          flavor: suffix=-common-${{ matrix.image.variant }}
+          tags: |
+            type=ref,event=branch
+            type=sha
+          labels: |
+            org.opencontainers.image.title=streaming-md-docker
+            org.opencontainers.image.description=GROMACS and LAMMPS with IMDv2/IMDv3 streaming (common-${{ matrix.image.variant }})
+            org.opencontainers.image.licenses=MIT AND LGPL-2.1-or-later AND GPL-2.0-only
+
+      - name: Extract metadata (tags, labels) for the NAMD image
+        id: meta-namd
+        if: matrix.image.image == 'namd'
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ matrix.image.package }}
+          flavor: suffix=-common-${{ matrix.image.variant }}
+          tags: |
+            type=ref,event=branch
+            type=sha
+          labels: |
+            org.opencontainers.image.title=streaming-namd-docker
+            org.opencontainers.image.description=NAMD with IMDv2/IMDv3 streaming (common-${{ matrix.image.variant }})
+            org.opencontainers.image.licenses=MIT AND LicenseRef-NAMD
+
+      - name: Assemble image
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.file }}
+          load: true
+          tags: |
+            smoke-test:local
+            ${{ steps.meta-common.outputs.tags || steps.meta-namd.outputs.tags }}
+          labels: ${{ steps.meta-common.outputs.labels || steps.meta-namd.outputs.labels }}
+          build-args: ${{ matrix.image.build_args }}
+          build-contexts: ${{ matrix.image.build_contexts }}
+
+      - name: Smoke test
+        run: |
+          docker run --rm -v "$PWD/docker/smoke_test.sh:/smoke_test.sh:ro" smoke-test:local \
+              bash /smoke_test.sh ${{ matrix.image.variant }} ${{ matrix.image.commands }}
+
+      - name: Push image
+        if: inputs.push
+        env:
+          TAGS: ${{ steps.meta-common.outputs.tags || steps.meta-namd.outputs.tags }}
+        run: |
+          while read -r tag; do
+              docker push "$tag"
+          done <<< "$TAGS"
