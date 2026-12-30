@@ -2,6 +2,8 @@
 # Usage: install_namd.sh "<namd config opts>" <name> <branch>
 #   e.g. install_namd.sh "--with-cuda" imdv3 fix-imdv3-gpures
 # Builds NAMD from <branch> and installs namd3 to /opt/namd-<name>.
+set -eo pipefail
+
 NAMD_OPTS="${1}"
 NAME="${2}"
 BRANCH="${3}"
