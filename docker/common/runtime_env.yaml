@@ -5,9 +5,8 @@ dependencies:
   - python=3.10
   - gfortran=11
   - zlib
-  - hdf5
-  - fftw
-  - hdf5
+  # hdf5, fftw and openmpi: keep the same versions in env.yaml
+  - hdf5=2.2.0
+  - fftw=3.3.11
   - libgomp
-  - openmpi
-  
+  - openmpi=5.0.11

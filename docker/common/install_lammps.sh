@@ -1,12 +1,12 @@
 #!/bin/bash
-# Usage: install_lammps.sh "<cmake opts>" <name> <branch>
+# Usage: install_lammps.sh "<cmake opts>" <name> <branch or commit>
 #   e.g. install_lammps.sh "-DPKG_GPU=on -DGPU_API=cuda" imdv3 imdv3-benchmarking
-# Builds LAMMPS from <branch> and installs it to /opt/lammps-<name>.
+# Builds LAMMPS from <branch or commit> and installs it to /opt/lammps-<name>.
 set -eo pipefail
 
 LMP_OPTS="${1}"
 NAME="${2}"
-BRANCH="${3}"
+REF="${3}"
 
 export PATH="${PATH}:${CUDA_HOME}/bin"
 cd /opt/
@@ -18,8 +18,12 @@ export LD_LIBRARY_PATH=${CONDA_PREFIX}/lib:/usr/local/cuda/lib64
 
 # Setup LAMMPS
 SRC_DIR=/opt/src/lammps-${NAME}
-git clone --depth 1 --branch "${BRANCH}" https://github.com/Becksteinlab/lammps.git "${SRC_DIR}"
+# Fetch only the requested commit (works for branch names and full commit SHAs)
+git init --quiet "${SRC_DIR}"
 cd "${SRC_DIR}"
+git remote add origin "https://github.com/Becksteinlab/lammps.git"
+git fetch --depth 1 origin "${REF}"
+git checkout --quiet FETCH_HEAD
 mkdir build
 cd build
 cmake ../cmake/ \

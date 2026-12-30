@@ -90,6 +90,28 @@ arguments `NAMD_IMDV2_BRANCH` and `NAMD_IMDV3_BRANCH`.
 NAMD is distributed under its own [license](https://www.ks.uiuc.edu/Research/namd/license.html),
 which is why this image is not published publicly.
 
+# How CI builds the images
+
+Compiling all codes takes long, so CI ([`build.yaml`](.github/workflows/build.yaml)) compiles each
+build (e.g. `gromacs-imdv3` for GPU) in its own job and stores the installed files at `ghcr.io` as
+`build-<cpu|gpu>-<code>-<imd version>-<key>`. The final images are assembled from these builds.
+These tags are only intermediate results, not usable images. NAMD builds are stored only in the
+private NAMD package.
+
+The key is a hash of everything that affects the compiled files: the commit that the source branch
+points to, the install script, `env.yaml`, `run_commands`, the build options, and the part of the
+Dockerfile above the `runtime image` line. A build is only compiled again if its key changes, for example
+after a new commit on the source branch. New commits are picked up the next time that CI runs
+in this repository. To force recompilation, delete the `build-*` tag from the package.
+
+Because stored builds are combined with a newly created runtime environment, `hdf5`, `fftw` and
+`openmpi` must have the same versions in `env.yaml` and `runtime_env.yaml`. Before images are
+published, [`smoke_test.sh`](docker/smoke_test.sh) checks that all libraries are found and that the
+programs start (programs that need the NVIDIA driver are not started, because CI has no GPU).
+
+GROMACS is built for AVX2 (`-DGMX_SIMD=AVX2_256`) so that the images run on any x86-64 machine with
+AVX2, independent of the CI machine. Use `GMX_OPTS` to choose a different SIMD level in local builds.
+
 # Image labels
 
 All images carry the standard [OCI image labels](https://github.com/opencontainers/image-spec/blob/main/annotations.md)
